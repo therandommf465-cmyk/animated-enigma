@@ -1,0 +1,91 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Apple toolchain
+        run: |
+          xcodebuild -version
+          xcode-select -p
+          xcodebuild -showsdks | grep -E 'iphoneos|iPhoneOS' || true
+
+      - name: Validate project and scheme
+        working-directory: IslandPiPPrototype
+        run: |
+          set -euo pipefail
+          xcodebuild -list -project IslandPiPPrototype.xcodeproj
+
+      - name: Clean device build
+        working-directory: IslandPiPPrototype
+        run: |
+          set -euo pipefail
+          rm -rf build
+          xcodebuild \
+            -project IslandPiPPrototype.xcodeproj \
+            -scheme IslandPiPPrototype \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -archivePath build/IslandPiPPrototype.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            archive
+
+      - name: Package unsigned IPA
+        working-directory: IslandPiPPrototype
+        run: |
+          set -euo pipefail
+          APP_PATH="build/IslandPiPPrototype.xcarchive/Products/Applications/IslandPiPPrototype.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload build/IslandPiPPrototype-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          /usr/bin/zip -qry build/IslandPiPPrototype-unsigned.ipa build/Payload
+          test -s build/IslandPiPPrototype-unsigned.ipa
+          file build/IslandPiPPrototype-unsigned.ipa
+
+      - name: Collect build diagnostics
+        if: always()
+        working-directory: IslandPiPPrototype
+        run: |
+          set +e
+          mkdir -p build/diagnostics
+          xcodebuild -version > build/diagnostics/xcode-version.txt 2>&1
+          xcode-select -p > build/diagnostics/xcode-select.txt 2>&1
+          find build -maxdepth 3 -type f -name '*.log' -print > build/diagnostics/log-files.txt 2>&1
+          if [ -d build/IslandPiPPrototype.xcarchive ]; then
+            find build/IslandPiPPrototype.xcarchive -maxdepth 3 -type f -name '*.plist' -print > build/diagnostics/archive-plists.txt 2>&1
+          fi
+
+      - name: Upload unsigned IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IslandPiPPrototype-unsigned-IPA
+          path: IslandPiPPrototype/build/IslandPiPPrototype-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload archive and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IslandPiPPrototype-build-diagnostics
+          path: |
+            IslandPiPPrototype/build/diagnostics
+            IslandPiPPrototype/build/IslandPiPPrototype.xcarchive/Info.plist
+          if-no-files-found: warn
+          retention-days: 7
